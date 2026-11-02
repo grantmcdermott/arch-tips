@@ -121,33 +121,78 @@ I followed (most of) the tips on Patrick Schratz' [outstanding guide](https://pa
 
 Again, see Patrick's [guide](https://pat-s.me/arch-install-guide-for-r/) for general installation and optimization tips. However, I also made the following additional changes.
 
-#### Set common *R* library path
+#### Set a fixed *R* library path
 
-Adapting [this](https://stackoverflow.com/questions/44861967/r-3-4-1-single-candle-personal-library-path-error-unable-to-create-na/44903158#44903158) SO post answer, I set a system wide library path as follows:
+I keep my packages in a fixed library under my home directory, and leave `/usr/lib/R` to pacman. A fixed path means that I don't start with an empty library after each minor R upgrade, which is what happens with the default versioned path (e.g. `~/R/x86_64-pc-linux-gnu-library/4.6`). Some compiled packages may still need reinstalling after an upgrade like that.
 
 ```sh
-$ sudo groupadd rusers
-$ sudo gpasswd -a grant rusers
-$ cd /usr/lib/R ## Get location by typing ".libPaths()" in your R console
-$ sudo chown grant:rusers -R R/
-$ sudo chmod -R 775 R/
+$ mkdir -p ~/R/library
+$ echo 'R_LIBS_USER=~/R/library' >> ~/.Renviron
 ```
 
-Once that's done, tell *R* to make this shared library path the default for your user, by adding it to your `~/.Renviron` file:
+**Update:** I previously recommended making `/usr/lib/R` writable and installing everything there. Don't do this. R can then update the recommended packages (**lattice**, **MASS**, etc.) that ship with Arch's `r` package. If a newer version adds a file that `r` later ships too, then `pacman -Syu` fails with a "conflicting files" error.
+
+If you have the old setup, you can migrate as follows. First, close any R sessions. If pacman is already blocked, let it overwrite the affected packages (those named in the error message), e.g.
 
 ```sh
-$ echo 'R_LIBS_USER=/usr/lib/R/library' >>  ~/.Renviron
+$ sudo pacman -Syu --overwrite '/usr/lib/R/library/lattice/*,/usr/lib/R/library/spatial/*'
 ```
 
-#### Compile R packages in parallel
-
-Reinstallation of R packages is already much quicker thanks to [ccache](http://dirk.eddelbuettel.com/blog/2017/11/27/#011_faster_package_installation_one). However, I also enabled parallel compilation of R packages to speed up first-time installation, as well as any further compiling that needs to be done.
+Next, create the new library using the commands above and clear any stale install locks. Then move everything that the `r` package doesn't own, and hand `/usr/lib/R` back to root. The last step is needed, since otherwise `update.packages()` can keep updating the recommended packages in place.
 
 ```sh
-$ echo 'options(Ncpus=parallel::detectCores())' >> ~/.Rprofile
+$ sudo rm -rf /usr/lib/R/library/00LOCK-*
+$ comm -23 <(ls /usr/lib/R/library | sort) \
+    <(pacman -Qlq r | sed -n 's|^/usr/lib/R/library/\([^/]*\)/$|\1|p' | sort) |
+    xargs -I{} mv /usr/lib/R/library/{} ~/R/library/
+$ sudo chown -R root:root /usr/lib/R
+$ sudo chmod -R g-w /usr/lib/R
+```
+
+Most packages keep working after the move. The exceptions are compiled packages that stored the old path. This will find them, and you can then reinstall whatever it prints.
+
+```sh
+$ for so in ~/R/library/*/libs/*.so; do
+    readelf -d "$so" | grep -E 'RPATH|RUNPATH|NEEDED' | grep -q 'R/library' && echo "$so"
+  done
+```
+
+#### Install binary packages from Posit Package Manager
+
+[Posit Package Manager](https://packagemanager.posit.co/) provides portable "manylinux" binaries that work on Arch (they require glibc 2.28 or newer), which saves compiling nearly everything from source. Add the following to your `~/.Rprofile`. Note that you need to [set the user agent](https://docs.posit.co/rspm/admin/serving-binaries.html#binary-user-agents), or else you'll silently get source packages.
+
+```r
+options(
+  HTTPUserAgent = sprintf(
+    "R/%s R (%s)",
+    getRversion(),
+    paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"])
+  ),
+  repos = c(CRAN = "https://p3m.dev/cran/__linux__/manylinux_2_28/latest")
+)
+```
+
+Two things to be aware of:
+
+- These binaries bundle their own system libraries, which don't get updated by pacman. You need to reinstall the R package to pick up any security fixes in those libraries.
+- The occasional binary doesn't work on Arch. For example, **rsparse** failed to load for me with an `ELF load command address/offset not page-aligned` error. The solution is to install that package from source:
+
+```r
+install.packages("rsparse", repos = "https://cloud.r-project.org", type = "source")
+```
+
+#### Cache compiled code with ccache
+
+Even with binaries, some packages still need to be compiled locally. I use [ccache](http://dirk.eddelbuettel.com/blog/2017/11/27/#011_faster_package_installation_one) for these, although it matters much less now that I'm mostly installing binaries. Since most of my cache had gone unused, I removed the old entries and lowered the size limit.
+
+```sh
+$ ccache --evict-older-than 365d
+$ ccache -M 1G
 ```
 
 #### Reinstall R packages after OpenBLAS update
+
+**Update:** This should mostly affect locally compiled packages now, since Posit's manylinux binaries bundle their own system libraries.
 
 An optimised BLAS library like OpenBLAS or MKL yields significant speed improvements. One [downside](https://twitter.com/grant_mcdermott/status/1199830893981884416) is that upgrading OpenBLAS requires manual reinstallation of the linked R packages. Trying to load the **sf** or **lfe** packages for example, will prompt the following error message: `libopenblas.so.3: cannot open shared object file: No such file of directory`
 
