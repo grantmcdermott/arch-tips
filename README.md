@@ -8,13 +8,12 @@ Changelog and customization tips for my Arch Linux system, which is running on a
   - [UEFI prep](#uefi-prep)
   - [Tip: Use a distribution](#tip-use-a-distribution)
   - [Home folder on separate partition (after install)](#home-folder-on-separate-partition-after-install)
-- [NVIDIA GPU](#nvidia-gpu)
+- [NVIDIA GPU (580xx legacy driver)](#nvidia-gpu-580xx-legacy-driver)
 - [Backup](#backup)
 - [Data science setup](#data-science-setup)
   - [R](#r)
   - [Python (conda)](#python-conda)
   - [Julia](#julia)
-  - [GPU-enabled deep-learning (TensorFlow, CUDA, etc.)](#gpu-enabled-deep-learning-tensorflow-cuda-etc)
 - [Miscellaneous](#miscellaneous)
   - [HiDPI](#hidpi)
   - [MS Outlook (and other Office 365 apps)](#ms-outlook-and-other-office-365-apps)
@@ -24,6 +23,10 @@ Changelog and customization tips for my Arch Linux system, which is running on a
   - [Manually compile a package from source with edited PKGBUILD (Julia example)](#manually-compile-a-package-from-source-with-edited-pkgbuild-julia-example)
   - [Touchpad](#touchpad)
   - [Removing Antergos](#removing-antergos)
+- [Legacy](#legacy)
+  - [NVIDIA GPU](#nvidia-gpu)
+  - [JAX](#jax)
+  - [GPU-enabled deep-learning (TensorFlow, CUDA, etc.)](#gpu-enabled-deep-learning-tensorflow-cuda-etc)
 
 ## Installation
 
@@ -43,63 +46,32 @@ You can, of course, build Arch from scratch. But not everyone ~~is a masochist~~
 
 I think this was an option on the original install media, but I somehow missed it. At any rate, creating this after the fact wasn't too hard. I first created a GParted Live USB (download the ISO image [here](https://gparted.org/liveusb.php) and flash with Etcher). This was a lot quicker than creating a live USB of an entire distro and I only needed to resize some partitions anyway. From here, there are various guides (e.g. [here](https://help.ubuntu.com/community/Partitioning/Home/Moving) and [here](https://www.maketecheasier.com/move-home-folder-ubuntu/)) and I just followed along. FWIW, keeping your home directory on a separate partition is probably safer and also makes [distro hopping](https://www.maketecheasier.com/switch-between-linux-distros-without-losing-data/) easier.
 
-## NVIDIA GPU
+## NVIDIA GPU (580xx legacy driver)
 
-My Dell Precision 5530 laptop comes with a hybrid graphics system comprised of two card: 1) an integrated Intel GPU (UHD 630) and 2) an NVIDIA Quadro P2000. After various steps and misteps trying to install the NVIDIA drivers, I finally got everything working thanks to [this outstanding guide](https://wiki.archlinux.org/index.php/Dell_XPS_15_9570#Manually_loading/unloading_NVIDIA_module) on the Arch wiki. (Which, in turn, is based on this [this community thread](https://bbs.archlinux.org/viewtopic.php?pid=1826641#p1826641).). Some high level remarks:
-
-- ~~The NVIDIA GPU and drivers only appear to work well on the Xorg session. Wayland performance is still shaky, or not even supported AFAIK.~~ Scratch that. The GPU is working just fine on the Wayland session. (Admittedly, I'm using it primarily for computation, not gaming.)
-- The way the setup works is that the discrete NVIDIA GPU is switched off by default when the computer boots up to save battery life, etc.
-- To turn it on, I just need to run a simple shell script that I've saved to my home directory.
+In January 2026 Arch replaced the `nvidia` (580) driver with `nvidia-open`, which only supports Turing (2018) and newer GPUs. My Quadro P2000 is Pascal, so it silently stopped working. The fix is NVIDIA's legacy 580 branch from the AUR (DKMS rebuilds it for each new kernel, hence the headers):
 
 ```sh
-$ cd ~ ## Just emphasising the location
-$ sudo bash enablegpu.sh ## 'sudo bash disablegpu.sh' to turn off. Or, just shut down.
-$ nvidia-smi ## Optional: confirm that the NVIDIA card has been enabled
+$ yay -S linux-headers nvidia-580xx-dkms nvidia-580xx-utils  ## replaces nvidia-open and nvidia-utils
 ```
 
-**Tip:** To monitor GPU use and performance (a la `htop`), run `$ watch -n 1 nvidia-smi`. Or, you can install the [gpustat](https://github.com/wookayin/gpustat) command line utility and ran `$ gpustat -i`.
+The GPU stays powered off at boot to save battery. The same scripts as before (see [Legacy](#nvidia-gpu)) switch it on and off:
 
-With the NVIDIA chip working, it's now fairly straightforward to set up a GPU-enabled deep-learning environment (see [here](https://github.com/grantmcdermott/arch-tips#gpu-enabled-deep-learning-tensorflow-cuda-etc)).
+```sh
+$ sudo bash ~/enablegpu.sh && sudo modprobe nvidia && nvidia-smi
+$ sudo bash ~/disablegpu.sh  ## when done
+```
 
-PS &mdash; As noted above, my working NVIDIA setup only came after various misteps. And the "solution" to these misteps back then was basically just to keep the discrete GPU switched off at all times. Thankfully, the real solution was easy enough thanks to the Arch wiki guide. Still, for posterity and since I learned a lot from working through these steps, the old changelog is under the fold...
+The 580 driver supports up to CUDA 13.0, but CUDA 13 itself dropped Pascal, so stick to CUDA 12.x toolchains. For R torch, PyTorch 2.8's CUDA 12.8 builds also dropped Pascal, so use CUDA 12.6 via mlverse's `cuda12.6` runtime package (no system CUDA install needed):
 
-<details>
-  <summary>Old NVIDIA changelog (click to expand) </summary>
-   I initially tried to get CUDA support going by installing the `nvida` package from the Arch repositories... Which turned out to be a mistake! The system would boot up fine, but I was subsequently presented with a blank screen once I got passed the GRUB menu.
+```r
+options(timeout = 3600)  ## libtorch is ~3 GB; R's default 60s timeout is too short
+install.packages("cuda12.6", repos = c("https://mlverse.r-universe.dev", "https://cloud.r-project.org"))
+install.packages("torch")
+## Restart R, then library(torch) downloads the cu126 libtorch
+torch::cuda_is_available()
+```
 
-   **Solution:** Boot directly into the shell (i.e. TTY) and uninstall the nvidia package: Press "Ctr-Alt-F2" at the grub menu and then hit "e" to edit the selection. Look for the line starting with "linux" and add "3" (without the quotation marks) to the end of that line. F10 to exit and then you will be presented with the shell upon booting up. Enter your username, followed by your password. Finally, uninstall the nvidia package by typing `sudo pacman -Rs nvidia` and
-   reboot as normal ("CTR-ALT-DEL").
-
-   **Update:** After some package and system updates, I'm back to the post-login blank screen! Weirdly, starting GDM from TTY1 (see above) works fine, so this is my current workaround. Have left a question on the [Antergos forum](https://forum.antergos.com/topic/11077/blank-screen-after-log-in-nvidia-issue) about this.
-
-   **Update 2:** Added "nouveau.modeset=0" to the [kernel boot parameters](https://wiki.archlinux.org/index.php/Kernel_parameters#GRUB) as per various online suggestions:
-   ```sh
-   $ sudo nano /etc/default/grub
-   ```
-   Add "nouveau.modeset=0" to the GRUB\_CMDLINE\_LINUX\_DEFAULT variable. Then CTL+X and "y" to save. Re-generate the grub.cfg file:
-   ```sh
-   $ sudo grub-mkconfig -o /boot/grub/grub.cfg
-   ```
-
-   This solves the log-in and hibernate problem... but only for Xorg. In other words, now my Wayland session(s) have disappeared!
-
-   **Update 3:** Have tried various fixes in the interim, including removing KDE/Plasma entirely in case there were some sytem conflicts with Gnome. I also tried removing the folder `~/.config/gnome-session` as per [this thread](https://bbs.archlinux.org/viewtopic.php?pid=1708172#p1708172). Didn't work. In fact, it turns out that the issue of GDM not being able to recognize Wayland sessions is common. Here are some relevant threads: [1](https://bbs.archlinux.org/viewtopic.php?id=225477), [2](https://www.reddit.com/r/archlinux/comments/823ye9/wayland_with_gnome/), [3](https://www.reddit.com/r/archlinux/comments/89vkwq/gnomegdm_issue_no_wayland_session/), [4](https://www.reddit.com/r/archlinux/comments/9wycf1/wayland_option_gone_from_login_screen_gnomegdm/). Will read through these various threads and try different options.
-
-   **Update 4:** Solved! Thanks to [this](https://www.reddit.com/r/archlinux/comments/9wycf1/wayland_option_gone_from_login_screen_gnomegdm/) suggestion, I needed to enable early KMS start. (Basically, my laptop is too fast for its own good.) The full solution then is to disable modesetting for the Nouveau driver (see **Update 2** above) and enable early KMS start for the integrated Intel GPU, by adding following Intel modules to `/etc/mkinitcpio.conf`:
-   ```
-   /etc/mkinitcpio.conf
-   ---
-   MODULES=(intel_agp i915)
-   ```
-
-   Once that's done, regenerate initramfs:
-   ```sh
-   $ sudo mkinitcpio -p linux
-   ```
-
-   Reboot and I can now log directly into Gnome Wayland from GDM.
-
-</details>
+([anvl](https://github.com/r-xla/anvl), a JAX-like XLA package for R, needs a CUDA 13.3 driver, so it's CPU-only on this card.)
 
 ## Backup
 
@@ -248,23 +220,6 @@ $ conda config --add channels conda-forge
 $ conda config --set channel_priority strict
 ```
 
-#### JAX
-
-I already have a GPU-enable CUDA installation (see [below](#gpu-enabled-deep-learning-tensorflow-cuda-etc)), so opted for the [JAX](https://github.com/google/jax) version that comes with both CPU and GPU support. For some reason, JAX expects CUDA to be located at `/usr/local/cuda-X.X`, so I first had to symlink with my actual CUDA install location.
-
-```sh
-$ sudo ln -s /opt/cuda /usr/local/cuda-10.2
-```
-
-(The JAX installation guide also suggests the possibility of using an `XLA_FLAGS` environment variable to solve this problem, but that didn't work for me. More [here](https://github.com/google/jax/issues/989#issuecomment-654423424).)
-
-After that, I just used the suggested shell command to auto-install the right JAX version for my system.
-
-```sh
-$ pip install --upgrade https://storage.googleapis.com/jax-releases/`nvidia-smi | sed -En "s/.* CUDA Version: ([0-9]*)\.([0-9]*).*/cuda\1\2/p"`/jaxlib-0.1.51-`python3 -V | sed -En "s/Python ([0-9]*)\.([0-9]*).*/cp\1\2/p"`-none-manylinux2010_x86_64.whl jax
-```
-
-
 ### Julia
 
 There's a distributed version of Julia via the Arch community repos, but I eventually switched to using the official Julia binaries instead as is [recommended](https://julialang.org/downloads/platform.html). To take the pain out managing subsquent versions and updates, I used the handy [JILL](https://github.com/abelsiqueira/jill) script:
@@ -289,39 +244,6 @@ For example, gives me `/opt/julias/julia-1.5-latest/bin/julia`. So the file I ne
 JULIA_HOME="/opt/julias/julia-1.5-latest"
 sudo mv $JULIA_HOME/lib/julia/libstdc++.so.6 $JULIA_HOME/lib/julia/libstdc++.so.6_backup
 sudo cp /usr/lib/libstdc++.so.6 $JULIA_HOME/lib/julia/
-```
-
-### GPU-enabled deep-learning (TensorFlow, CUDA, etc.)
-
-This section presumes that you have enabled your discrete GPU and installed the NVIDIA drivers ([here](https://github.com/grantmcdermott/arch-tips#nvidia-gpu)). After that, you have a couple of options. I actually ended up installing several CUDA-enabled environments, since I have the disk space and this was easy enough to do. As you as wish.
-
-#### conda
-
-As per [this](https://towardsdatascience.com/tensorflow-gpu-installation-made-easy-use-conda-instead-of-pip-52e5249374bc) killer blog post, all you need is
-
-```sh
-$ conda create --name tf_gpu tensorflow-gpu
-```
-
-#### Arch repos
-
-Alternatively, you can also install the TensorFlow packages directly from the [official Arch repos](https://www.archlinux.org/packages/?sort=&q=tensorflow&maintainer=&flagged=). For the GPU-versions:
-
-```sh
-$ pac install tensorflow-cuda python-tensorflow-cuda
-```
-
-#### R
-
-Finally, you can go through the excellent [tensorflow and keras](https://tensorflow.rstudio.com/) packages built for R. These allow for various installation options depending on your setup, as well as multiple installations for different Python virtual environments.
-
-For example, the default `install_keras(tensorflow = "gpu")` approach will download and install everything to a new virtual environment located at `~/.virtualenvs/r-reticulate`.
-
-As another example, assume that you already created the "tf_gpu" conda environment described above. Then you obviously don't need to install the whole Python setup again. Instead, just tell R to interface with this existing environment as follows:
-
-```r
-library(keras)
-use_condaenv("tf_gpu") ## Now build your DL model...
 ```
 
 ## Miscellaneous
@@ -550,3 +472,114 @@ _Note: Only relevant for the Plasma DE, which I'm no longer using._ The KDE grap
 Following the [resolution of the Antergos Project](https://antergos.com/blog/antergos-linux-project-ends/), I removed all (or, at least, most) of the residual Antergos libraries following [these](https://forum.antergos.com/topic/11878/antefree-gnome) [guides](https://forum.antergos.com/topic/11887/antefree-gnome-cleaning-from-aur). This leaves a pure Arch system.
 
 In related news, [Endeavour OS](https://endeavouros.com/) has picked up where Antergos left off and looks really cool.
+
+## Legacy
+
+Sections that no longer apply to my current setup, kept for the record. The NVIDIA GPU section below describes the original (pre-2026) driver setup; for the current one, see [NVIDIA GPU (580xx legacy driver)](#nvidia-gpu-580xx-legacy-driver). The JAX and TensorFlow notes date from 2020 and assume a system CUDA install (`cuda` package), which I no longer have.
+
+### NVIDIA GPU
+
+My Dell Precision 5530 laptop comes with a hybrid graphics system comprised of two card: 1) an integrated Intel GPU (UHD 630) and 2) an NVIDIA Quadro P2000. After various steps and misteps trying to install the NVIDIA drivers, I finally got everything working thanks to [this outstanding guide](https://wiki.archlinux.org/index.php/Dell_XPS_15_9570#Manually_loading/unloading_NVIDIA_module) on the Arch wiki. (Which, in turn, is based on this [this community thread](https://bbs.archlinux.org/viewtopic.php?pid=1826641#p1826641).). Some high level remarks:
+
+- ~~The NVIDIA GPU and drivers only appear to work well on the Xorg session. Wayland performance is still shaky, or not even supported AFAIK.~~ Scratch that. The GPU is working just fine on the Wayland session. (Admittedly, I'm using it primarily for computation, not gaming.)
+- The way the setup works is that the discrete NVIDIA GPU is switched off by default when the computer boots up to save battery life, etc.
+- To turn it on, I just need to run a simple shell script that I've saved to my home directory.
+
+```sh
+$ cd ~ ## Just emphasising the location
+$ sudo bash enablegpu.sh ## 'sudo bash disablegpu.sh' to turn off. Or, just shut down.
+$ nvidia-smi ## Optional: confirm that the NVIDIA card has been enabled
+```
+
+**Tip:** To monitor GPU use and performance (a la `htop`), run `$ watch -n 1 nvidia-smi`. Or, you can install the [gpustat](https://github.com/wookayin/gpustat) command line utility and ran `$ gpustat -i`.
+
+With the NVIDIA chip working, it's now fairly straightforward to set up a GPU-enabled deep-learning environment (see [here](https://github.com/grantmcdermott/arch-tips#gpu-enabled-deep-learning-tensorflow-cuda-etc)).
+
+PS &mdash; As noted above, my working NVIDIA setup only came after various misteps. And the "solution" to these misteps back then was basically just to keep the discrete GPU switched off at all times. Thankfully, the real solution was easy enough thanks to the Arch wiki guide. Still, for posterity and since I learned a lot from working through these steps, the old changelog is under the fold...
+
+<details>
+  <summary>Old NVIDIA changelog (click to expand) </summary>
+   I initially tried to get CUDA support going by installing the `nvida` package from the Arch repositories... Which turned out to be a mistake! The system would boot up fine, but I was subsequently presented with a blank screen once I got passed the GRUB menu.
+
+   **Solution:** Boot directly into the shell (i.e. TTY) and uninstall the nvidia package: Press "Ctr-Alt-F2" at the grub menu and then hit "e" to edit the selection. Look for the line starting with "linux" and add "3" (without the quotation marks) to the end of that line. F10 to exit and then you will be presented with the shell upon booting up. Enter your username, followed by your password. Finally, uninstall the nvidia package by typing `sudo pacman -Rs nvidia` and
+   reboot as normal ("CTR-ALT-DEL").
+
+   **Update:** After some package and system updates, I'm back to the post-login blank screen! Weirdly, starting GDM from TTY1 (see above) works fine, so this is my current workaround. Have left a question on the [Antergos forum](https://forum.antergos.com/topic/11077/blank-screen-after-log-in-nvidia-issue) about this.
+
+   **Update 2:** Added "nouveau.modeset=0" to the [kernel boot parameters](https://wiki.archlinux.org/index.php/Kernel_parameters#GRUB) as per various online suggestions:
+   ```sh
+   $ sudo nano /etc/default/grub
+   ```
+   Add "nouveau.modeset=0" to the GRUB\_CMDLINE\_LINUX\_DEFAULT variable. Then CTL+X and "y" to save. Re-generate the grub.cfg file:
+   ```sh
+   $ sudo grub-mkconfig -o /boot/grub/grub.cfg
+   ```
+
+   This solves the log-in and hibernate problem... but only for Xorg. In other words, now my Wayland session(s) have disappeared!
+
+   **Update 3:** Have tried various fixes in the interim, including removing KDE/Plasma entirely in case there were some sytem conflicts with Gnome. I also tried removing the folder `~/.config/gnome-session` as per [this thread](https://bbs.archlinux.org/viewtopic.php?pid=1708172#p1708172). Didn't work. In fact, it turns out that the issue of GDM not being able to recognize Wayland sessions is common. Here are some relevant threads: [1](https://bbs.archlinux.org/viewtopic.php?id=225477), [2](https://www.reddit.com/r/archlinux/comments/823ye9/wayland_with_gnome/), [3](https://www.reddit.com/r/archlinux/comments/89vkwq/gnomegdm_issue_no_wayland_session/), [4](https://www.reddit.com/r/archlinux/comments/9wycf1/wayland_option_gone_from_login_screen_gnomegdm/). Will read through these various threads and try different options.
+
+   **Update 4:** Solved! Thanks to [this](https://www.reddit.com/r/archlinux/comments/9wycf1/wayland_option_gone_from_login_screen_gnomegdm/) suggestion, I needed to enable early KMS start. (Basically, my laptop is too fast for its own good.) The full solution then is to disable modesetting for the Nouveau driver (see **Update 2** above) and enable early KMS start for the integrated Intel GPU, by adding following Intel modules to `/etc/mkinitcpio.conf`:
+   ```
+   /etc/mkinitcpio.conf
+   ---
+   MODULES=(intel_agp i915)
+   ```
+
+   Once that's done, regenerate initramfs:
+   ```sh
+   $ sudo mkinitcpio -p linux
+   ```
+
+   Reboot and I can now log directly into Gnome Wayland from GDM.
+
+</details>
+
+### JAX
+
+I already have a GPU-enable CUDA installation (see [below](#gpu-enabled-deep-learning-tensorflow-cuda-etc)), so opted for the [JAX](https://github.com/google/jax) version that comes with both CPU and GPU support. For some reason, JAX expects CUDA to be located at `/usr/local/cuda-X.X`, so I first had to symlink with my actual CUDA install location.
+
+```sh
+$ sudo ln -s /opt/cuda /usr/local/cuda-10.2
+```
+
+(The JAX installation guide also suggests the possibility of using an `XLA_FLAGS` environment variable to solve this problem, but that didn't work for me. More [here](https://github.com/google/jax/issues/989#issuecomment-654423424).)
+
+After that, I just used the suggested shell command to auto-install the right JAX version for my system.
+
+```sh
+$ pip install --upgrade https://storage.googleapis.com/jax-releases/`nvidia-smi | sed -En "s/.* CUDA Version: ([0-9]*)\.([0-9]*).*/cuda\1\2/p"`/jaxlib-0.1.51-`python3 -V | sed -En "s/Python ([0-9]*)\.([0-9]*).*/cp\1\2/p"`-none-manylinux2010_x86_64.whl jax
+```
+
+### GPU-enabled deep-learning (TensorFlow, CUDA, etc.)
+
+This section presumes that you have enabled your discrete GPU and installed the NVIDIA drivers ([here](https://github.com/grantmcdermott/arch-tips#nvidia-gpu)). After that, you have a couple of options. I actually ended up installing several CUDA-enabled environments, since I have the disk space and this was easy enough to do. As you as wish.
+
+#### conda
+
+As per [this](https://towardsdatascience.com/tensorflow-gpu-installation-made-easy-use-conda-instead-of-pip-52e5249374bc) killer blog post, all you need is
+
+```sh
+$ conda create --name tf_gpu tensorflow-gpu
+```
+
+#### Arch repos
+
+Alternatively, you can also install the TensorFlow packages directly from the [official Arch repos](https://www.archlinux.org/packages/?sort=&q=tensorflow&maintainer=&flagged=). For the GPU-versions:
+
+```sh
+$ pac install tensorflow-cuda python-tensorflow-cuda
+```
+
+#### R
+
+Finally, you can go through the excellent [tensorflow and keras](https://tensorflow.rstudio.com/) packages built for R. These allow for various installation options depending on your setup, as well as multiple installations for different Python virtual environments.
+
+For example, the default `install_keras(tensorflow = "gpu")` approach will download and install everything to a new virtual environment located at `~/.virtualenvs/r-reticulate`.
+
+As another example, assume that you already created the "tf_gpu" conda environment described above. Then you obviously don't need to install the whole Python setup again. Instead, just tell R to interface with this existing environment as follows:
+
+```r
+library(keras)
+use_condaenv("tf_gpu") ## Now build your DL model...
+```
