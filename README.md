@@ -381,6 +381,42 @@ To set this font permanently, open `/etc/vconsole.conf` with nano and add
 FONT=ter-132n
 ```
 
+#### GNOME Shell theme font size
+
+I scale up the shell text (top bar, menus, lock screen) via my shell theme ([Nordic](https://github.com/EliverLara/Nordic), installed from the AUR as `nordic-theme-git`, since the tagged `nordic-theme` release is from 2022). Rather than editing the packaged CSS, which every update overwrites, I use a small override theme at `~/.themes/Nordic-HiDPI/gnome-shell/gnome-shell.css`:
+```css
+@import url("/usr/share/themes/Nordic/gnome-shell/gnome-shell.css");
+
+stage { font-size: 20pt; }
+```
+Then select it with `$ dconf write /org/gnome/shell/extensions/user-theme/name "'Nordic-HiDPI'"`. (The User Themes extension applies the change immediately.)
+
+Two gotchas:
+
+1. **Shell text suddenly small after a GNOME upgrade.** Check `$ gnome-extensions info user-theme@gnome-shell-extensions.gcampax.github.com`. If it says `OUT OF DATE`, there's probably a stale copy in `~/.local/share/gnome-shell/extensions/` shadowing the system one in `/usr/share/gnome-shell/extensions/`. Remove the local copy and log out/in.
+
+2. **Lock screen text small after suspend.** GNOME disables every extension whose `metadata.json` doesn't list `unlock-dialog` in `session-modes`, so User Themes switches back to the default theme while the screen is locked. I patch the system copy of the extension with a pacman hook so it survives updates. The script, `/usr/local/bin/user-theme-lockscreen` (`chmod +x`):
+   ```sh
+   #!/bin/sh
+   f=${1:-/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/metadata.json}
+   grep -q '"session-modes"' "$f" ||
+       sed -i 's/^  "uuid":/  "session-modes": ["user", "unlock-dialog"],\n  "uuid":/' "$f"
+   ```
+   and the hook, `/etc/pacman.d/hooks/user-theme-lockscreen.hook`:
+   ```
+   [Trigger]
+   Operation = Install
+   Operation = Upgrade
+   Type = Package
+   Target = gnome-shell-extensions
+
+   [Action]
+   Description = Enabling User Themes on the lock screen...
+   When = PostTransaction
+   Exec = /usr/local/bin/user-theme-lockscreen
+   ```
+   Run the script once with sudo, then log out/in.
+
 ### MS Outlook (and other Office 365 apps)
 
 My university mail system runs on MS Outlook (Exchange). While it's certainly possible to connect to the Exchange system using standard Linux mail apps like Evolution, Thunderbird, etc., I enountered slight (and slightly annoying) delays across my devices. Luckily, it's now possible to run Outlook &mdash; or, indeed, any other web app &mdash; "natively" on Linux thanks to [**nativefier**](https://github.com/jiahaog/nativefier). On Arch, there's even an [AUR package](https://aur.archlinux.org/packages/ms-office-online-nativefier/) that installs the whole Office 365 suite for you. However, I opted to install and configure a nativefied Outlook app myself, so that I could run it as a separate entity. (It's not *really* separate as you can still switch between the different Office 365 apps, but you get the point.) Start by installing the Node.js nativefier command line tool.
