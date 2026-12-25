@@ -282,6 +282,14 @@ $ sudo pacman -Rns foo bar
 
 The [Arch wiki](https://wiki.archlinux.org/index.php/HiDPI) has the goods here. I've even added a few sections for things that I had to troubleshoot. (E.g. Gnome Shell text scaling for Xorg sessions, although I primarily use Wayland.) Here are some additional things beyond that:
 
+#### Remove old GDK scaling variables (Wayland)
+
+My `/etc/environment` had `GDK_SCALE=2` and `GDK_DPI_SCALE=0.5` left over from the original install. That pair is an Xorg workaround (double everything, then halve the text back). On Wayland, GNOME already does the 2x scaling, so the `0.5` just halves text in GTK3 apps, e.g. Firefox and Tor Browser look tiny. (GTK4 apps ignore it, which is why it's easy to miss.) Delete both lines and log out/in:
+```sh
+$ sudo sed -i.bak -e '/^GDK_DPI_SCALE=/d' -e '/^GDK_SCALE=/d' /etc/environment
+```
+To test first, launch an app with them unset, e.g. `env -u GDK_DPI_SCALE -u GDK_SCALE torbrowser-launcher`.
+
 #### RStudio
 
 Annoyingly, I added a wiki section on RStudio HiDPI scaling that was removed by a mod for reasons that make [absolutely no sense](https://wiki.archlinux.org/index.php?title=HiDPI&diff=586566&oldid=586565). At any rate if your RStudio fonts are too big, try editing the RStudio desktop app so that it recognizes an appropriate QT_SCALE_FACTOR environment variable. (A scaling of 0.5 works well for me, but play around.) Open `/usr/share/applications/rstudio.desktop` with your preferred text editor as root. Then change the first line to:
