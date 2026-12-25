@@ -15,6 +15,7 @@ Changelog and customization tips for my Arch Linux system, which is running on a
   - [Python (conda)](#python-conda)
   - [Julia](#julia)
 - [Miscellaneous](#miscellaneous)
+  - [Package maintenance](#package-maintenance)
   - [HiDPI](#hidpi)
   - [MS Outlook (and other Office 365 apps)](#ms-outlook-and-other-office-365-apps)
   - [Tilix](#tilix)
@@ -247,6 +248,33 @@ sudo cp /usr/lib/libstdc++.so.6 $JULIA_HOME/lib/julia/
 ```
 
 ## Miscellaneous
+
+### Package maintenance
+
+Lessons from letting ~600 updates pile up.
+
+**Update about weekly** (`yay -Syu`), so batches stay small and breakage is easy to trace. Never install a single package on top of a stale system (`pacman -Sy foo`): Arch doesn't support partial upgrades, and pacman will refuse with errors like `installing poppler (x) breaks dependency 'poppler=y'`. Upgrade everything first. For the same reason, don't pin the kernel or NVIDIA driver with `IgnorePkg`; the kernel, its modules and the driver must match. (The 580xx DKMS driver rebuilds itself on each kernel upgrade; if that build fails, the laptop still boots on the Intel GPU.)
+
+**Faster downloads.** Pacman 7 defaults to `ParallelDownloads = 5` (and `DownloadUser = alpm`), but only if you merge its new `/etc/pacman.conf.pacnew`. Check for unmerged config updates now and then:
+```sh
+$ find /etc -name '*.pacnew'
+```
+Refresh the mirrorlist with recently synced, nearby HTTPS mirrors (plain `--latest 20` picks mirrors worldwide, which time out):
+```sh
+$ sudo reflector --country US --protocol https --age 12 --latest 20 --sort rate --save /etc/pacman.d/mirrorlist
+```
+
+**Clean out cruft.** Orphans (packages installed as dependencies that nothing needs anymore) and foreign (AUR or dropped-from-repo) packages:
+```sh
+$ pacman -Qdtq  ## orphans
+$ pacman -Qm    ## foreign packages; stale ones may be gone from the AUR or long out of date
+```
+Always dry-run a removal first, because `-Rns` also removes dependencies (e.g. removing `byobu` took `tmux` with it):
+```sh
+$ pacman -Rsp --print-format '%n' foo bar   ## list what would go
+$ sudo pacman -D --asexplicit tmux           ## protect anything you want to keep
+$ sudo pacman -Rns foo bar
+```
 
 ### HiDPI
 
